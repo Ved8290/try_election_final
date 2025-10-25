@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="mr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>🗳️ मतदार स्लिप — Thermal Printer</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.3.2/papaparse.min.js"></script>
+<style>
+  body{font-family:'Noto Sans Devanagari',sans-serif;background:#f8fafc;}
+  .card{background:white;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.05);padding:18px;}
+  canvas{display:none;}
+</style>
+</head>
+<body class="flex flex-col items-center p-6">
+
+<div class="w-full max-w-2xl card">
+  <h1 class="text-xl font-bold text-indigo-700 mb-3">🗳️ मतदार स्लिप</h1>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-3 no-print">
+    <input id="searchBox" class="col-span-2 border rounded-lg px-3 py-2" placeholder="कार्ड क्र / नाव / घर क्र">
+    <button onclick="searchVoter()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg">शोधा</button>
+  </div>
+
+  <div id="resultArea" class="mt-4 text-sm"></div>
+
+  <div class="no-print mt-4 flex flex-wrap gap-2">
+    <button onclick="connectSerial()" class="bg-gray-700 text-white px-3 py-2 rounded-lg flex-1">🔌 Connect Printer</button>
+    <button onclick="printSlipImage()" class="bg-green-600 text-white px-3 py-2 rounded-lg flex-1">🖨️ Print</button>
+  </div>
+</div>
+
+<canvas id="slipCanvas" width="384" height="600"></canvas>
+
+<script>
+let voters=[],columnMap={},port=null,writer=null,lastVoter=null;
+
+const COLUMNS={
+  card:['कार्ड क्र','Card'],
+  name:['मतदाराचे नाव','Name'],
+  gender:['लिंग','Gender'],
+  age:['वय','Age'],
+  address:['पत्ता','Address'],
+  center:['मतदान केंद्र','Center'],
+  house:['घर क्र','House']
+};
+
+// Load CSV
+fetch('voters.csv').then(r=>r.text()).then(t=>{
+  voters=Papa.parse(t,{header:true,skipEmptyLines:true}).data;
+  detectCols(voters);
+});
+
+function detectCols(rows){
+  const h=Object.keys(rows[0]||{});const l=h.map(x=>x.toLowerCase());
+  for(const key in COLUMNS){
+    for(const cand of COLUMNS[key]){
+      const i=l.indexOf(cand.toLowerCase());
+      if(i>=0){columnMap[key]=h[i];break;}
+    }
+  }
+}
+
+// Search voter
+function searchVoter(){
+  const q=document.getElementById("searchBox").value.trim().toLowerCase();
+  if(!q)return alert("काहीतरी टाका");
+  const v=voters.find(r=>(r[columnMap.card]||'').toLowerCase().includes(q)||
+                        (r[columnMap.name]||'').toLowerCase().includes(q)||
+                        (r[columnMap.house]||'').toLowerCase().includes(q));
+  if(!v){document.getElementById('resultArea').innerHTML='<div class="text-red-600">जुळणारा मतदार सापडला नाही</div>';return;}
+  lastVoter=v;
+  document.getElementById('resultArea').innerHTML=`
+  <div class="p-3 border rounded text-lg">
+    <b>कार्ड क्र:</b> ${v[columnMap.card]}<br>
+    <b>नाव:</b> ${v[columnMap.name]}<br>
+    <b>लिंग:</b> ${v[columnMap.gender]} <b>वय:</b> ${v[columnMap.age]}<br>
+    <b>पत्ता:</b> ${v[columnMap.address]}<br>
+    <b>मतदान केंद्र:</b> ${v[columnMap.center]}<br>
+  </div>`;
+}
+
+// Connect to thermal printer
+async function connectSerial(){
+  if(!('serial' in navigator)){alert('Chrome Desktop वापरा');return;}
+  try{
+    port=await navigator.serial.requestPort();
+    await port.open({baudRate:19200});
+    writer=port.writable.getWriter();
+    alert('✅ प्रिंटर जोडला गेला!');
+  }catch(e){alert('❌ '+e.message);}
+}
+
+// Print slip as image (Marathi + header + logo)
+async function printSlipImage(){
+  if(!writer){alert('प्रिंटर आधी जोडा');return;}
+  if(!lastVoter){alert('मतदार शोधा आधी');return;}
+
+  const canvas=document.getElementById('slipCanvas');
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle="#fff";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  const img = new Image();
+  img.src = './header.png';
+  img.onload = async () => {
+    const imgWidth = canvas.width;
+    const imgHeight = (img.height / img.width) * imgWidth;
+    ctx.drawImage(img, 0, 0, imgWidth, imgHeight);
+
+    let y = imgHeight + 10;
+
+    ctx.fillStyle="#000";
+    ctx.font="bold 28px Noto Sans Devanagari";
+    ctx.textAlign="center";
+    ctx.fillText("महाराष्ट्र राज्य निवडणूक आयोग", canvas.width/2, y + 30);
+    y += 60;
+
+    ctx.font="bold 22px Noto Sans Devanagari";
+    ctx.textAlign="left";
+    const v=lastVoter;
+    ctx.fillText(`कार्ड क्र: ${v[columnMap.card]||''}`, 10, y); y+=32;
+    ctx.fillText(`नाव: ${v[columnMap.name]||''}`, 10, y); y+=32;
+    ctx.fillText(`लिंग: ${v[columnMap.gender]||''}   वय: ${v[columnMap.age]||''}`, 10, y); y+=32;
+    ctx.fillText(`पत्ता: ${v[columnMap.address]||''}`, 10, y); y+=32;
+    ctx.fillText(`मतदान केंद्र: ${v[columnMap.center]||''}`, 10, y); y+=40;
+
+    ctx.textAlign="center";
+    ctx.font="bold 22px Noto Sans Devanagari";
+    ctx.fillText("आपला मत हा आपला अधिकार आहे", canvas.width/2, y);
+
+    const imgData=ctx.getImageData(0,0,canvas.width,canvas.height);
+    const bw=toMonochrome(imgData);
+    const bytes=bitmapToEscPos(bw,canvas.width,canvas.height);
+
+    const enc=new Uint8Array(bytes);
+    await writer.write(enc);
+    alert("✅ Marathi Slip with Logo Printed!");
+  };
+}
+
+// Convert image to monochrome
+function toMonochrome(imgData){
+  const pixels=[];
+  for(let i=0;i<imgData.data.length;i+=4){
+    const avg=(imgData.data[i]+imgData.data[i+1]+imgData.data[i+2])/3;
+    pixels.push(avg<128?1:0);
+  }
+  return pixels;
+}
+
+// Convert bitmap to ESC/POS bytes
+function bitmapToEscPos(pixels,width,height){
+  const ESC=0x1B, GS=0x1D;
+  const bytes=[];
+  bytes.push(ESC,0x40);
+  for(let y=0;y<height;y+=24){
+    bytes.push(ESC,0x2A,33,width&0xFF,(width>>8)&0xFF);
+    for(let x=0;x<width;x++){
+      for(let k=0;k<3;k++){
+        let slice=0;
+        for(let b=0;b<8;b++){
+          const yy=y+k*8+b;
+          const idx=yy*width+x;
+          if(yy<height && pixels[idx]) slice|=(0x80>>b);
+        }
+        bytes.push(slice);
+      }
+    }
+    bytes.push(10);
+  }
+  bytes.push(GS,0x56,0x00);
+  return bytes;
+}
+</script>
+</body>
+</html>
